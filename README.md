@@ -1,205 +1,179 @@
-# Brand Voice Model
+# prose-lint-style
 
-[![License: Commercial](https://img.shields.io/badge/License-Commercial-red.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://www.python.org/downloads/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3+-blue.svg)](https://www.typescriptlang.org/)
-[![MCP Compatible](https://img.shields.io/badge/MCP-Compatible-green.svg)](https://modelcontextprotocol.io/)
+Deterministic technical-writing and editorial linter for Markdown and plain text. It catches overused AI phrases, em-dash overuse, passive-voice clusters, filler hedges, repetitive sentence openers, flat sentence-length rhythm, and high reading-grade complexity with zero runtime dependencies.
 
-Enterprise-grade brand voice analysis platform with tone detection, formality scoring, consistency checking, and style rewriting. Delivered as an MCP server for seamless integration with AI assistants and automation workflows.
+## Why prose-lint-style
 
-## Features
-
-- **Tone Detection** — Analyzes text across 5 tone dimensions: formal, casual, technical, playful, authoritative
-- **Formality Scoring** — Quantitative 0–1 formality score with sentence structure analysis
-- **Readability Metrics** — Flesch-Kincaid grade level, reading ease, syllable analysis, complex word ratios
-- **Brand Alignment** — Validates text against custom brand guidelines (preferred vocabulary, forbidden words, tone requirements)
-- **Consistency Checking** — Cross-document consistency scoring across tone, formality, length, and vocabulary
-- **Tone Rewriting** — Automated text rewriting to match a target tone with change tracking
-- **MCP Server** — Exposed via Model Context Protocol for AI-assisted content workflows
-- **Pre-built Profiles** — Corporate, startup, luxury, and friendly voice profiles out of the box
+Documentation, READMEs, RFCs, and engineering posts degrade in predictable ways: boilerplate phrases creep in, em-dashes pile up, sentences settle into a flat rhythm, and qualifiers dilute direct claims. `prose-lint` runs deterministic checks offline in Python 3.10+ (stdlib only) so you can enforce editorial quality locally and in CI without calling external APIs or models.
 
 ## Architecture
 
-```
-brand-voice-model/
-├── src/
-│   ├── main.py            # Core NLP engine (tone, formality, readability, consistency)
-│   ├── mcpServer.ts       # MCP tool definitions and routing
-│   ├── starter.ts         # Voice profiles and analysis logic
-│   └── index.ts           # Express server with SSE transport
-├── inference.py           # HuggingFace model inference (sentiment pipeline)
-├── tests/
-├── weights/
-├── Dockerfile
-└── requirements.txt
+```text
+  Markdown / Text / stdin
+             |
+             v
+  +-----------------------+     strips frontmatter, fenced code, inline code,
+  |  Offset-Preserving    |---> HTML tags, tables, links; tracks exact 1-based
+  |  Parser (parser.py)   |     (line, col) offsets and inline suppressions
+  +-----------------------+
+             |
+             v
+  +-----------------------+     computes FK grade, reading ease, sentence CV,
+  |  Rule Engine          |---> burstiness, passive ratio, hedge density, and
+  |  (rules.py, engine.py)|     evaluates PL001-PL007 under .proselint.toml
+  +-----------------------+
+             |
+             v
+  +-----------------------+     table | json | compact | github annotations
+  |  Reporters & CI Gate  |---> exit 0 (pass), 1 (gate failed), 2 (usage/IO)
+  |  (reporter.py, cli.py)|
+  +-----------------------+
 ```
 
 ## Installation
 
-### Prerequisites
-
-- Python 3.12+
-- Node.js 18+
-- pip
-
-### Setup
+Install directly from GitHub (Python 3.10+ required, zero third-party runtime dependencies):
 
 ```bash
-# Clone the repository
-git clone <repository-url>
-cd brand-voice-model
-
-# Install Python dependencies
-pip install -r requirements.txt
-
-# Copy environment configuration
-cp .env.example .env
-# Edit .env with your credentials
+pip install git+https://github.com/amanhammadK/prose-lint-style.git
 ```
 
-### Docker
+For local development:
 
 ```bash
-docker build -t brand-voice-model .
-docker run -p 8080:8080 --env-file .env brand-voice-model
+git clone https://github.com/amanhammadK/prose-lint-style.git
+cd prose-lint-style
+pip install -e .
 ```
 
-## Usage
+## Built-In Rules
 
-### Start the Server
+| ID | Slug | Default | What It Checks |
+| --- | --- | --- | --- |
+| `PL001` | `ai-cliche` | `ERROR` | Overused AI phrases (`delve into`, `in today's fast-paced world`, `tapestry`, `game-changer`, `leverage seamlessly`) plus custom entries |
+| `PL002` | `em-dash-overuse` | `WARNING` | Multiple em-dashes per sentence and excess document em-dash density (`—` and prose `--`, ignoring CLI flags like `--format`) |
+| `PL003` | `passive-voice-cluster` | `WARNING` | Consecutive passive-voice sentences and elevated document passive ratio |
+| `PL004` | `hedge-word-bloat` | `WARNING` | Verbose fillers (`at this point in time`, `due to the fact that`), stacked hedges per sentence, and high hedge density |
+| `PL005` | `repetitive-opener` | `WARNING` | Consecutive sentences starting with the same word and paragraphs dominated by one opener |
+| `PL006` | `sentence-monotony` | `WARNING` | Low sentence-length coefficient of variation (CV), burstiness, and uniform-length sliding windows |
+| `PL007` | `reading-complexity` | `INFO` | Flesch-Kincaid Grade Level outside target bounds and overly long sentences |
+
+## Quick Start
+
+Lint a file or directory:
 
 ```bash
-python src/main.py
+prose-lint check docs/ README.md
 ```
 
-The server starts on port `8080` by default.
+Sample output on a draft post:
 
-### Health Check
+```text
+FILE     | LOC  | RULE  | SEV     | MESSAGE
+---------+------+-------+---------+------------------------------------------------------------
+draft.md | 1:1  | PL001 | ERROR   | Overused AI-cliche phrase 'In today's fast-paced world'.
+draft.md | 1:34 | PL001 | ERROR   | Overused AI-cliche phrase 'delve into'.
+draft.md | 2:19 | PL002 | WARNING | Em-dash density is 47.6/1k words (2 total, max 2.0/1k).
+draft.md | 3:1  | PL004 | WARNING | Verbose filler phrase 'Due to the fact that'.
+
+FILE     | WORDS | SENTS | FK_GRADE | AVG_W | CV   | PASSIVE | HEDGES | EM_DASH
+---------+-------+-------+----------+-------+------+---------+--------+--------
+draft.md | 42    | 3     | 11.4     | 14.0  | 0.21 | 33%     | 7.1%   | 2
+
+Summary: 1 file(s), 4 finding(s) (2 error, 2 warning, 0 info).
+```
+
+Check stdin in a pipeline and emit JSON:
 
 ```bash
-curl http://localhost:8080/health
+cat post.md | prose-lint check - --format json --fail-on warning
 ```
 
-### MCP Integration
-
-Connect via SSE:
-
-- **SSE Endpoint:** `http://localhost:8080/sse`
-- **Message Endpoint:** `http://localhost:8080/message`
-
-## API
-
-### MCP Tools
-
-#### `analyze_voice`
-
-Analyzes text for brand voice consistency, tone, formality, and violations.
-
-**Parameters:**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `text` | string | Yes | Text to analyze |
-| `profileName` | string | No | Voice profile: `corporate`, `startup`, `luxury`, `friendly` |
-| `customProfile` | object | No | Custom profile override |
-
-**Response:**
-
-```json
-{
-  "text": "Your text here",
-  "toneScore": 0.85,
-  "formalityScore": 0.72,
-  "consistencyScore": 0.91,
-  "detectedTone": "formal",
-  "matches": ["solutions", "stakeholders"],
-  "violations": [],
-  "suggestions": [],
-  "timestamp": "2026-01-15T10:30:00.000Z"
-}
-```
-
-#### `validate`
-
-Validates configuration against a profile.
-
-**Parameters:**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `config` | object | Yes | Configuration to validate |
-
-**Response:**
-
-```json
-{
-  "valid": true,
-  "errors": [],
-  "config": {}
-}
-```
-
-## Voice Profiles
-
-### Pre-built Profiles
-
-| Profile | Tone | Formality Range | Max Exclamations | Max Emoji |
-|---------|------|-----------------|------------------|-----------|
-| Corporate | Formal | 0.7–1.0 | 0 | 0 |
-| Startup | Casual | 0.3–0.6 | 2 | 3 |
-| Luxury | Authoritative | 0.6–0.9 | 0 | 0 |
-| Friendly | Friendly | 0.2–0.5 | 3 | 5 |
-
-### Custom Profiles
-
-```json
-{
-  "name": "custom",
-  "tone": "formal",
-  "formalityRange": [0.6, 0.9],
-  "keywords": ["innovative", "solutions"],
-  "forbiddenWords": ["cheap", "bargain"],
-  "maxExclamationMarks": 1,
-  "maxEmoji": 0
-}
-```
-
-## Analysis Details
-
-### Tone Detection
-
-The model scores text across 5 dimensions using lexical markers and statistical features:
-
-- **Formal** — Legal/business vocabulary, long sentences, high word complexity
-- **Casual** — Informal contractions, slang, short sentences
-- **Technical** — Domain-specific terminology, high average word length
-- **Playful** — Exclamations, emotive language, capitalization patterns
-- **Authoritative** — Imperative language, directive vocabulary
-
-### Readability Metrics
-
-| Metric | Description |
-|--------|-------------|
-| Flesch-Kincaid Grade | U.S. school grade level needed to understand |
-| Flesch Reading Ease | 0–100 score (higher = easier to read) |
-| Avg Sentence Length | Mean words per sentence |
-| Complex Word Ratio | Percentage of words with 3+ syllables |
-
-## Environment Variables
-
-| Variable | Required | Default | Description |
-|----------|----------|---------|-------------|
-| `PORT` | No | `8080` | Server port |
-| `NODE_ENV` | No | `development` | Environment mode |
-| `OPENAI_API_KEY` | No | — | LLM API key (if applicable) |
-| `LOG_LEVEL` | No | `info` | Logging level |
-
-## Testing
+Print readability and rhythm metrics without diagnostics:
 
 ```bash
-python -m pytest tests/
+prose-lint metrics README.md docs/
+```
+
+Generate a starter `.proselint.toml` file:
+
+```bash
+prose-lint init
+```
+
+## Configuration (`.proselint.toml`)
+
+`prose-lint` automatically discovers `.proselint.toml` by walking upward from the target file or current working directory. Pass `--config PATH` for an explicit file or `--no-config` to ignore on-disk configuration.
+
+```toml
+fail_on = "error"  # error | warning | info | none
+ignore_tables = true
+extensions = [".md", ".markdown", ".txt", ".rst"]
+extra_cliches = ["circle back"]
+allow_phrases = []
+extra_hedges = []
+
+[rules]
+PL001 = "error"
+PL002 = "warning"
+PL003 = "warning"
+PL004 = "warning"
+PL005 = "warning"
+PL006 = "warning"
+PL007 = "info"
+
+[thresholds]
+max_em_dashes = 0
+max_em_dashes_per_1k_words = 2.0
+max_em_dashes_per_sentence = 1
+passive_cluster_min = 2
+max_passive_ratio = 0.25
+max_hedge_ratio = 0.03
+max_hedges_per_sentence = 2
+max_consecutive_openers = 2
+min_sentence_cv = 0.25
+max_grade_level = 14.0
+max_sentence_words = 35
+```
+
+### Inline Suppressions
+
+Suppress specific rules on a single line or block using standard HTML comments:
+
+```markdown
+<!-- prose-lint: disable-next-line PL001 -->
+Quoted third-party text goes here.
+
+<!-- prose-lint: disable PL003, PL007 -->
+Dense legal or archival excerpt.
+<!-- prose-lint: enable PL003, PL007 -->
+```
+
+## CLI Reference
+
+| Subcommand | Key Flags | Description |
+| --- | --- | --- |
+| `prose-lint check [PATHS...]` | `-f/--format {table,json,compact,github}`, `-c/--config`, `--no-config`, `--fail-on {error,warning,info,none}`, `--select`, `--ignore`, `--max-em-dashes`, `--max-grade`, `--strict`, `--no-metrics` | Lint files, directories, or stdin (`-`) and apply CI exit gate |
+| `prose-lint metrics [PATHS...]` | `-f/--format {table,json}`, `-c/--config`, `--no-config` | Report word count, FK grade, reading ease, sentence CV, burstiness, passive ratio, hedge density, and em-dash count |
+| `prose-lint rules` | `-f/--format {table,json}` | Print the full built-in rule catalog |
+| `prose-lint init` | `-o/--output`, `--force` | Write a commented `.proselint.toml` template |
+
+Exit codes:
+
+- `0`: All targets passed the configured `--fail-on` threshold.
+- `1`: One or more findings met or exceeded the `--fail-on` threshold.
+- `2`: Invalid CLI arguments, malformed `.proselint.toml`, or unreadable path.
+
+## Development
+
+Run formatting, static checks, and the test suite locally:
+
+```bash
+ruff format --check src tests
+ruff check src tests
+pytest -q
 ```
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](LICENSE).
